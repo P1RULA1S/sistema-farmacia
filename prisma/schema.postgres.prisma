@@ -1,0 +1,181 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Role {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique
+  name        String
+  description String   @default("")
+  permissions String
+  isSystem    Boolean  @default(false)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Facility {
+  id            Int            @id @default(autoincrement())
+  name          String         @unique
+  users         User[]
+  medicines     Medicine[]
+  prescriptions Prescription[]
+  createdAt     DateTime       @default(now())
+}
+
+model User {
+  id                      Int            @id @default(autoincrement())
+  username                String         @unique
+  name                    String
+  role                    String
+  professionalRegistry    String         @default("")
+  establishment           String         @default("Centro de Salud")
+  facilityId              Int?
+  passwordHash            String
+  active                  Boolean        @default(true)
+  facility                Facility?      @relation(fields: [facilityId], references: [id])
+  movements               Movement[]
+  audits                  AuditLog[]
+  issuedPrescriptions     Prescription[] @relation("PrescriptionIssuer")
+  verifiedPrescriptions   Prescription[] @relation("PrescriptionVerifier")
+  dispatchedPrescriptions Prescription[] @relation("PrescriptionDispatcher")
+  createdAt               DateTime       @default(now())
+}
+
+model Medicine {
+  id                 Int                @id @default(autoincrement())
+  descripcion        String
+  formaFarmaceutica  String             @default("")
+  concentracion      String             @default("")
+  presentacion       String             @default("")
+  lote               String             @default("")
+  fechaCaducidad     DateTime?
+  stockMinimo        Int                @default(0)
+  pharmacyStock      Int                @default(0)
+  warehouseStock     Int                @default(0)
+  facilityId         Int?
+  facility           Facility?          @relation(fields: [facilityId], references: [id])
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  movements          Movement[]
+  batches            StockBatch[]
+  prescriptionItems  PrescriptionItem[]
+}
+
+model StockBatch {
+  id                Int       @id @default(autoincrement())
+  medicineId        Int
+  facilityId        Int
+  lotNumber         String    @default("LOTE-INICIAL")
+  receivedAt        DateTime  @default(now())
+  expiryDate        DateTime?
+  initialQuantity   Int
+  remainingQuantity Int
+  source            String    @default("RECEIPT")
+  notes             String    @default("")
+  createdAt         DateTime  @default(now())
+  medicine          Medicine  @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+
+  @@index([medicineId, remainingQuantity, receivedAt])
+}
+
+model Movement {
+  id          Int      @id @default(autoincrement())
+  medicineId  Int
+  userId      Int
+  type        String
+  quantity    Int
+  shift       String   @default("")
+  area        String   @default("")
+  notes       String   @default("")
+  recipeNo    String   @default("")
+  lotNumber   String   @default("")
+  batchId     Int?
+  createdAt   DateTime @default(now())
+  medicine    Medicine @relation(fields: [medicineId], references: [id])
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([createdAt, type])
+  @@index([medicineId, createdAt])
+}
+
+model Prescription {
+  id                    Int                @id @default(autoincrement())
+  establishment         String
+  prescribedAt          DateTime
+  service               String
+  recipeNo              String             @unique
+  validityDays          Int                @default(3)
+  patientName           String
+  documentId            String
+  sex                   String
+  medicalRecord         String
+  diseaseState          String
+  birthDate             DateTime?
+  age                   String
+  cie10                 String
+  weightKg              Float?
+  heightCm              Float?
+  hasAllergies          String
+  allergies             String             @default("")
+  prescriberName        String
+  professionalRegistry  String
+  validatedBy           String
+  verifiedBy            String
+  warnings              String             @default("")
+  shift                 String
+  status                String             @default("PENDING")
+  facilityId            Int
+  createdById           Int
+  verifiedById          Int?
+  verifiedAt            DateTime?
+  verificationNotes     String             @default("")
+  dispatchedById        Int?
+  dispatchedAt          DateTime?
+  pdfData               Bytes?
+  createdAt             DateTime           @default(now())
+  facility              Facility           @relation(fields: [facilityId], references: [id])
+  createdBy             User               @relation("PrescriptionIssuer", fields: [createdById], references: [id])
+  verifiedByUser        User?              @relation("PrescriptionVerifier", fields: [verifiedById], references: [id])
+  dispatchedBy          User?              @relation("PrescriptionDispatcher", fields: [dispatchedById], references: [id])
+  items                 PrescriptionItem[]
+
+  @@index([facilityId, status, prescribedAt])
+  @@index([createdById, createdAt])
+}
+
+model PrescriptionItem {
+  id               Int          @id @default(autoincrement())
+  prescriptionId   Int
+  medicineId       Int
+  dose             String
+  frequencyHours   String
+  durationDays     Int
+  route            String
+  quantity         Int
+  quantityWords    String
+  schedule         String       @default("")
+  physicalVerified Boolean      @default(false)
+  verifiedQuantity Int?
+  batchAllocations String       @default("")
+  prescription     Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  medicine         Medicine     @relation(fields: [medicineId], references: [id])
+
+  @@index([medicineId])
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int
+  action     String
+  details    String
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+
+  @@index([createdAt])
+}
