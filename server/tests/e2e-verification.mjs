@@ -169,8 +169,12 @@ try {
   nov.addRow(headerRow);
   const dataRow = ['Paracetamol QA FIFO', 'Tableta', '500 mg', 'Caja x 100 tabletas'];
   dataRow[99] = 0;
-  dataRow[100] = 20;
+  dataRow[100] = 10;
   nov.addRow(dataRow);
+  const dupRow = ['Paracetamol QA FIFO', 'Tableta', '500 mg', 'Caja x 100 tabletas'];
+  dupRow[99] = 0;
+  dupRow[100] = 20;
+  nov.addRow(dupRow);
   const buf = await wb.xlsx.writeBuffer();
 
   const wbRead = new ExcelJS.Workbook();
@@ -185,9 +189,9 @@ try {
     matrix.push(arr);
   });
   const parsed = extractSheetPreview(matrix);
-  assert.equal(parsed.validRecords.length, 1);
-  assert.equal(parsed.validRecords[0].descripcion, 'Paracetamol QA FIFO');
-  assert.equal(parsed.validRecords[0].warehouseStock, 20);
+  assert.equal(parsed.validRecords.length, 2);
+  assert.equal(parsed.validRecords[1].descripcion, 'Paracetamol QA FIFO');
+  assert.equal(parsed.validRecords[1].warehouseStock, 20);
 
   const importRes = await request('/medicines/import', jefeSession.token, {
     method: 'POST',
