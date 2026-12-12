@@ -170,6 +170,15 @@ async function audit(tx, userId, action, details) {
   await tx.auditLog.create({ data: { userId, action, details } });
 }
 
+function safeErrorMessage(error, fallback) {
+  const msg = String(error?.message || '').trim();
+  if (!msg || /Invalid `prisma\.|PrismaClient|invocation:|Unique constraint/i.test(msg)) {
+    console.error('[Error controlado]', error);
+    return fallback;
+  }
+  return msg;
+}
+
 async function consumeFifoBatches(tx, medicineId, facilityId, quantityToConsume, fallbackMedicine) {
   let remaining = quantityToConsume;
   const batches = await tx.stockBatch.findMany({
@@ -534,7 +543,7 @@ app.post('/api/medicines/import', authenticate, requirePermission('inventory:imp
     }, { maxWait: 20000, timeout: 60000 });
     res.json(result);
   } catch (error) {
-    res.status(400).json({ error: error.message || 'No se pudo importar el archivo de medicamentos.' });
+    res.status(400).json({ error: safeErrorMessage(error, 'No se pudo importar el archivo de medicamentos. Verifica las columnas e inténtalo de nuevo.') });
   }
 });
 
@@ -667,7 +676,7 @@ app.post('/api/movements', authenticate, requirePermission('inventory:create', '
     });
     res.status(201).json(movement);
   } catch (error) {
-    res.status(400).json({ error: error.message || 'No se pudo registrar el movimiento.' });
+    res.status(400).json({ error: safeErrorMessage(error, 'No se pudo registrar el movimiento.') });
   }
 });
 
@@ -879,7 +888,7 @@ app.post('/api/prescriptions', authenticate, requirePermission('prescriptions:cr
     res.status(201).json(prescription);
   } catch (error) {
     if (error.code === 'P2002') return res.status(409).json({ error: 'El número de receta ya está registrado.' });
-    res.status(400).json({ error: error.message || 'No se pudo registrar la receta.' });
+    res.status(400).json({ error: safeErrorMessage(error, 'No se pudo registrar la receta.') });
   }
 });
 
@@ -943,7 +952,7 @@ app.post('/api/prescriptions/:id/verify', authenticate, requirePermission('presc
     });
     res.json(updated);
   } catch (error) {
-    res.status(400).json({ error: error.message || 'No se pudo completar la verificación física.' });
+    res.status(400).json({ error: safeErrorMessage(error, 'No se pudo completar la verificación física.') });
   }
 });
 
@@ -1025,7 +1034,7 @@ app.post('/api/prescriptions/:id/dispatch', authenticate, requirePermission('pre
     });
     res.json(result);
   } catch (error) {
-    res.status(400).json({ error: error.message || 'No se pudo despachar la receta.' });
+    res.status(400).json({ error: safeErrorMessage(error, 'No se pudo despachar la receta.') });
   }
 });
 

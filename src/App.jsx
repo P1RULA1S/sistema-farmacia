@@ -33,6 +33,12 @@ const dateOnly = (value) => (value ? new Date(value).toLocaleDateString('es-EC',
 const dateTimeShort = (value) => (value ? new Date(value).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' }) : '—');
 const number = (value) => new Intl.NumberFormat('es-EC').format(value || 0);
 const normalizeSearch = (text) => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const greetingByHour = () => {
+  const h = new Date().getHours();
+  if (h < 12) return 'Buenos días';
+  if (h < 19) return 'Buenas tardes';
+  return 'Buenas noches';
+};
 const localDateInput = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -164,6 +170,18 @@ function MedicineCombobox({
             setIsFiltering(true);
             setOpen(true);
             if (!val.trim()) onChange('');
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setOpen(false);
+            } else if (e.key === 'Enter' && open && filtered.length > 0) {
+              e.preventDefault();
+              const first = filtered[0];
+              onChange(String(first.id));
+              setInputText(formatMed(first));
+              setIsFiltering(false);
+              setOpen(false);
+            }
           }}
         />
       </label>
@@ -446,8 +464,12 @@ function App() {
     ? (canCreatePrescription && !canValidatePrescription ? 'Crear receta' : 'Bandeja de recetas')
     : activeNav?.label || 'Resumen';
 
-  const filteredMedicines = useMemo(() => medicines.filter((item) =>
-    `${item.descripcion} ${item.forma_farmaceutica} ${item.concentracion} ${item.lote}`.toLowerCase().includes(query.toLowerCase())), [medicines, query]);
+  const filteredMedicines = useMemo(() => {
+    const term = normalizeSearch(query.trim());
+    if (!term) return medicines;
+    return medicines.filter((item) =>
+      normalizeSearch(`${item.descripcion} ${item.forma_farmaceutica} ${item.concentracion} ${item.lote}`).includes(term));
+  }, [medicines, query]);
 
   const currentMonthMovements = useMemo(() => movements.filter((item) => {
     const date = new Date(item.createdAt);
@@ -1143,7 +1165,7 @@ function App() {
 
       {/* MODAL INGRESO / MOVIMIENTO */}
       {modal === 'movement' && (
-        <Modal title="Registrar ingreso de medicamento" subtitle="El stock se actualiza automáticamente por orden de llegada (fecha, hora y lote)." onClose={() => setModal('')}>
+        <Modal title="Registrar ingreso de medicamento" subtitle="El stock se actualiza automáticamente por orden de llegada (fecha, hora y lote)." error={error} onClose={() => setModal('')}>
           <form className="modal-form" onSubmit={createMovement}>
             <label>Tipo de movimiento
               <select value={movementForm.type} onChange={(event) => setMovementForm({ ...movementForm, type: event.target.value })}>
@@ -1181,7 +1203,7 @@ function App() {
 
       {/* MODAL LOTES POR ORDEN DE LLEGADA */}
       {modal === 'batches' && batchesModalData && (
-        <Modal title={`Lotes por orden de llegada · ${batchesModalData.medicine.descripcion}`} subtitle={`${batchesModalData.medicine.forma_farmaceutica} · ${batchesModalData.medicine.concentracion} · Stock farmacia: ${number(batchesModalData.medicine.pharmacyStock)}`} onClose={() => setModal('')}>
+        <Modal closeOnBackdrop title={`Lotes por orden de llegada · ${batchesModalData.medicine.descripcion}`} subtitle={`${batchesModalData.medicine.forma_farmaceutica} · ${batchesModalData.medicine.concentracion} · Stock farmacia: ${number(batchesModalData.medicine.pharmacyStock)}`} onClose={() => setModal('')}>
           <div className="table-scroll">
             <table>
               <thead>
@@ -1211,7 +1233,7 @@ function App() {
 
       {/* MODAL CONTEO FÍSICO */}
       {modal === 'count' && (
-        <Modal title="Conteo físico" subtitle="El saldo del sistema se ajustará al resultado contado. La observación es obligatoria." onClose={() => setModal('')}>
+        <Modal title="Conteo físico" subtitle="El saldo del sistema se ajustará al resultado contado. La observación es obligatoria." error={error} onClose={() => setModal('')}>
           <form className="modal-form" onSubmit={createMovement}>
             {(() => {
               const medicine = medicines.find((item) => item.id === Number(movementForm.medicineId));
@@ -1243,7 +1265,7 @@ function App() {
 
       {/* MODAL USUARIO (CREAR / EDITAR) */}
       {modal === 'user' && (
-        <Modal title={userForm.id ? `Editar usuario @${userForm.username}` : 'Nuevo usuario'} subtitle="Asigna credenciales y selecciona cualquier rol definido en el sistema." onClose={() => setModal('')}>
+        <Modal title={userForm.id ? `Editar usuario @${userForm.username}` : 'Nuevo usuario'} subtitle="Asigna credenciales y selecciona cualquier rol definido en el sistema." error={error} onClose={() => setModal('')}>
           <form className="modal-form" onSubmit={saveUser}>
             <label>Nombre y apellidos<input required minLength="3" value={userForm.name} onChange={(event) => setUserForm({ ...userForm, name: event.target.value })} /></label>
             {!userForm.id && (
@@ -1283,7 +1305,7 @@ function App() {
 
       {/* MODAL ROL Y PERMISOS GRANULARES */}
       {modal === 'role' && (
-        <Modal className="wide-modal" title={roleForm.id ? `Configurar rol: ${roleForm.name}` : 'Crear nuevo rol'} subtitle="Define permisos explícitos por módulo y acción." onClose={() => setModal('')}>
+        <Modal className="wide-modal" title={roleForm.id ? `Configurar rol: ${roleForm.name}` : 'Crear nuevo rol'} subtitle="Define permisos explícitos por módulo y acción." error={error} onClose={() => setModal('')}>
           <form className="modal-form" onSubmit={saveRole}>
             <div className="form-row">
               <label>Código del rol
@@ -1324,7 +1346,7 @@ function App() {
 
       {/* MODAL DOCTOR: CREAR RECETA */}
       {modal === 'prescription' && (
-        <Modal className="wide-modal" title="Crear receta para atención ambulatoria" subtitle="Completa los datos del paciente, diagnóstico CIE-10 y medicamentos. Vigencia automática: 3 días." onClose={() => setModal('')}>
+        <Modal className="wide-modal" title="Crear receta para atención ambulatoria" subtitle="Completa los datos del paciente, diagnóstico CIE-10 y medicamentos. Vigencia automática: 3 días." error={error} onClose={() => setModal('')}>
           <form className="modal-form prescription-form" onSubmit={createPrescription}>
             <div className="form-section-title"><span>01</span><b>Datos de la receta</b></div>
             <div className="form-row">
@@ -1508,6 +1530,7 @@ function App() {
           className="wide-modal"
           title={`Atención en Ventanilla · Receta ${activePrescriptionDetail.recipeNo}`}
           subtitle={`Paciente: ${activePrescriptionDetail.patientName} (${activePrescriptionDetail.documentId}) · Estado: ${activePrescriptionDetail.status === 'VERIFIED' ? 'VERIFICADA (lista para entregar)' : 'PENDIENTE DE REVISIÓN FÍSICA'}`}
+          error={error}
           onClose={() => { setModal(''); setActivePrescriptionDetail(null); }}
         >
           <div className="ventanilla-steps">
@@ -1656,7 +1679,7 @@ function App() {
 
       {/* MODAL PDF */}
       {modal === 'pdf' && (
-        <Modal className="prescription-modal" title={pdfMeta.title} subtitle={pdfMeta.subtitle} onClose={closePrescriptionPdf}>
+        <Modal closeOnBackdrop className="prescription-modal" title={pdfMeta.title} subtitle={pdfMeta.subtitle} onClose={closePrescriptionPdf}>
           <div className="pdf-toolbar"><a className="primary-button" href={pdfUrl} download={pdfMeta.downloadName}><FileDown size={15} />Descargar PDF</a></div>
           <iframe className="prescription-pdf-frame" title={pdfMeta.title} src={pdfUrl} />
         </Modal>
@@ -1675,7 +1698,7 @@ function DashboardPage({ user, dashboard, medicines, shifts, dayMax, onNew, onPr
         <div className="welcome-row">
           <div>
             <span className="eyebrow">PORTAL DEL PROFESIONAL MÉDICO · {user.establishment}</span>
-            <h1>Buenos días, {user.name.split(' ')[0]}</h1>
+            <h1>{greetingByHour()}, {user.name.split(' ')[0]}</h1>
             <p>Crea recetas para que Farmacia realice la verificación física y despacho.</p>
           </div>
           <button className="primary-button" onClick={onNew}><Plus size={17} />Crear receta</button>
@@ -1714,7 +1737,7 @@ function DashboardPage({ user, dashboard, medicines, shifts, dayMax, onNew, onPr
       <div className="welcome-row">
         <div>
           <span className="eyebrow">PANEL DE CONTROL · {new Date().toLocaleDateString('es-EC', { month: 'long', year: 'numeric' }).toUpperCase()}</span>
-          <h1>Buenos días, {user.name.split(' ')[0]}</h1>
+          <h1>{greetingByHour()}, {user.name.split(' ')[0]}</h1>
           <p>Estado sincronizado de recetas, farmacia, bodega y movimientos del establecimiento.</p>
         </div>
         <div className="toolbar-actions">
@@ -1821,7 +1844,11 @@ function InventoryPage({ medicines, query, setQuery, onImportSelect, onExport, o
       </div>
       <section className="panel table-panel">
         <div className="table-toolbar">
-          <div className="search-field"><Search size={17} /><input placeholder="Buscar medicamento, forma, lote…" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
+          <div className="search-field">
+            <Search size={17} />
+            <input placeholder="Buscar medicamento, forma, lote…" value={query} onChange={(event) => setQuery(event.target.value)} />
+            {query && <button type="button" className="search-clear" onClick={() => setQuery('')} aria-label="Limpiar búsqueda"><X size={14} /></button>}
+          </div>
           <div className="toolbar-actions">
             {canImport && (
               <label className="secondary-button upload-button">
@@ -1866,7 +1893,14 @@ function KardexPage({ medicines, movements, totals, month, setMonth, query, setQ
     <>
       <div className="welcome-row page-title-row"><div><span className="eyebrow">CONTROL MENSUAL · INFORME GPR</span><h1>Kardex mensual</h1><p>Resumen de ingresos, egresos y saldos de farmacia y bodega.</p></div><button className="primary-button" onClick={onExport}><FileDown size={17} />Exportar matriz Excel</button></div>
       <section className="panel table-panel">
-        <div className="table-toolbar"><label className="month-field"><CalendarDays size={16} /><input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label><div className="search-field"><Search size={17} /><input placeholder="Buscar medicamento…" value={query} onChange={(event) => setQuery(event.target.value)} /></div></div>
+        <div className="table-toolbar">
+          <label className="month-field"><CalendarDays size={16} /><input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label>
+          <div className="search-field">
+            <Search size={17} />
+            <input placeholder="Buscar medicamento…" value={query} onChange={(event) => setQuery(event.target.value)} />
+            {query && <button type="button" className="search-clear" onClick={() => setQuery('')} aria-label="Limpiar búsqueda"><X size={14} /></button>}
+          </div>
+        </div>
         <div className="table-scroll">
           <table className="kardex-table">
             <thead>
@@ -2015,14 +2049,31 @@ function DispensePage({ movements, onPrint, onInbox, onMove, onImportSelect, bus
 }
 
 function CountPage({ medicines, onCount }) {
+  const [search, setSearch] = useState('');
+  const filtered = useMemo(() => {
+    const term = normalizeSearch(search.trim());
+    if (!term) return medicines;
+    return medicines.filter((item) =>
+      normalizeSearch(`${item.descripcion} ${item.forma_farmaceutica} ${item.concentracion}`).includes(term));
+  }, [medicines, search]);
+
   return (
     <>
       <div className="welcome-row page-title-row"><div><span className="eyebrow">CIERRE DE TURNO</span><h1>Conteo físico</h1><p>Compara el inventario real con el saldo disponible en el sistema.</p></div><span className="today-label"><CalendarDays size={14} />{dateOnly(new Date())}</span></div>
       <div className="count-instruction"><ClipboardCheck size={19} /><span><b>Conteo al cierre de jornada</b><small>Registra el conteo por medicamento. Si existe diferencia, agrega una observación para documentar el ajuste.</small></span></div>
-      <section className="panel table-panel"><div className="table-scroll"><table><thead><tr><th>Medicamento</th><th>Saldo sistema</th><th>Stock mínimo</th><th>Estado</th><th>Conteo</th></tr></thead><tbody>
-        {medicines.map((item) => <tr key={item.id}><td><div className="medicine-cell"><span className="medicine-symbol"><Package size={16} /></span><span><b>{item.descripcion}</b><small>{item.concentracion} · {item.forma_farmaceutica}</small></span></div></td><td><b>{number(item.pharmacyStock)}</b></td><td>{number(item.stock_minimo)}</td><td><span className={`status-pill ${item.pharmacyStock <= item.stock_minimo ? 'status-low' : 'status-ok'}`}><i />{item.pharmacyStock <= item.stock_minimo ? 'Stock bajo' : 'En rango'}</span></td><td><button className="secondary-button count-action" onClick={() => onCount(item)}><ClipboardCheck size={15} />Ingresar conteo</button></td></tr>)}
+      <section className="panel table-panel">
+        <div className="table-toolbar">
+          <div className="search-field">
+            <Search size={17} />
+            <input placeholder="Buscar medicamento para conteo…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            {search && <button type="button" className="search-clear" onClick={() => setSearch('')} aria-label="Limpiar búsqueda"><X size={14} /></button>}
+          </div>
+          <span className="today-label">{filtered.length} medicamentos</span>
+        </div>
+        <div className="table-scroll"><table><thead><tr><th>Medicamento</th><th>Saldo sistema</th><th>Stock mínimo</th><th>Estado</th><th>Conteo</th></tr></thead><tbody>
+        {filtered.map((item) => <tr key={item.id}><td><div className="medicine-cell"><span className="medicine-symbol"><Package size={16} /></span><span><b>{item.descripcion}</b><small>{item.concentracion} · {item.forma_farmaceutica}</small></span></div></td><td><b>{number(item.pharmacyStock)}</b></td><td>{number(item.stock_minimo)}</td><td><span className={`status-pill ${item.pharmacyStock <= item.stock_minimo ? 'status-low' : 'status-ok'}`}><i />{item.pharmacyStock <= item.stock_minimo ? 'Stock bajo' : 'En rango'}</span></td><td><button className="secondary-button count-action" onClick={() => onCount(item)}><ClipboardCheck size={15} />Ingresar conteo</button></td></tr>)}
       </tbody></table>
-      {!medicines.length && <div className="empty-state"><b>El inventario está vacío</b><small>Importa medicamentos para empezar el conteo físico.</small></div>}</div></section>
+      {!filtered.length && <div className="empty-state"><b>{medicines.length ? 'No hay coincidencias con esa búsqueda' : 'El inventario está vacío'}</b><small>{medicines.length ? 'Prueba con otro nombre o limpia el filtro.' : 'Importa medicamentos para empezar el conteo físico.'}</small></div>}</div></section>
     </>
   );
 }
@@ -2034,24 +2085,48 @@ function prescriptionExpired(prescription) {
   return Date.now() > expiry.getTime();
 }
 
+function filterPrescriptions(list, termRaw) {
+  const term = normalizeSearch(termRaw.trim());
+  if (!term) return list;
+  return list.filter((p) => {
+    const meds = (p.items || []).map((i) => i.medicine?.descripcion || '').join(' ');
+    return normalizeSearch(`${p.recipeNo} ${p.patientName} ${p.documentId} ${p.medicalRecord} ${meds}`).includes(term);
+  });
+}
+
 function DoctorPrescriptionsPage({ prescriptions, busy, onNew, onPdf }) {
+  const [search, setSearch] = useState('');
+  const filtered = useMemo(() => filterPrescriptions(prescriptions, search), [prescriptions, search]);
   return (
     <>
       <div className="welcome-row page-title-row">
         <div><span className="eyebrow">PORTAL DEL PROFESIONAL MÉDICO · {prescriptions[0]?.establishment || 'UNIDAD MÉDICA'}</span><h1>Crear receta</h1><p>Crea recetas médicas ambulatorias para su verificación y despacho en Farmacia.</p></div>
         <button className="primary-button" onClick={onNew}><Plus size={17} />Crear receta</button>
       </div>
-      <PrescriptionTable prescriptions={prescriptions} role="MEDICO" busy={busy} onPdf={onPdf} />
+      <section className="panel table-panel">
+        <div className="table-toolbar">
+          <div className="search-field">
+            <Search size={17} />
+            <input placeholder="Buscar por Nro. receta, paciente, cédula o medicamento…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            {search && <button type="button" className="search-clear" onClick={() => setSearch('')} aria-label="Limpiar búsqueda"><X size={14} /></button>}
+          </div>
+        </div>
+        <PrescriptionTable prescriptions={filtered} role="MEDICO" busy={busy} onPdf={onPdf} />
+      </section>
     </>
   );
 }
 
 function PrescriptionInboxPage({ prescriptions, busy, onPdf, onAttend, canCreate, onNew }) {
   const [status, setStatus] = useState('PENDING');
+  const [search, setSearch] = useState('');
   const pendingCount = prescriptions.filter((p) => p.status === 'PENDING').length;
   const verifiedCount = prescriptions.filter((p) => p.status === 'VERIFIED').length;
   const dispatchedCount = prescriptions.filter((p) => p.status === 'DISPATCHED').length;
-  const filtered = prescriptions.filter((p) => p.status === status);
+  const filtered = useMemo(
+    () => filterPrescriptions(prescriptions.filter((p) => p.status === status), search),
+    [prescriptions, status, search],
+  );
 
   return (
     <>
@@ -2067,6 +2142,13 @@ function PrescriptionInboxPage({ prescriptions, busy, onPdf, onAttend, canCreate
           <button className={status === 'PENDING' ? 'prescription-tab active-tab' : 'prescription-tab'} onClick={() => setStatus('PENDING')}>Pendientes de verificación <b>{pendingCount}</b></button>
           <button className={status === 'VERIFIED' ? 'prescription-tab active-tab' : 'prescription-tab'} onClick={() => setStatus('VERIFIED')}>Verificadas (por entregar) <b>{verifiedCount}</b></button>
           <button className={status === 'DISPATCHED' ? 'prescription-tab active-tab' : 'prescription-tab'} onClick={() => setStatus('DISPATCHED')}>Despachadas <b>{dispatchedCount}</b></button>
+        </div>
+        <div className="table-toolbar">
+          <div className="search-field">
+            <Search size={17} />
+            <input placeholder="Buscar por Nro. receta, paciente, cédula o medicamento…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            {search && <button type="button" className="search-clear" onClick={() => setSearch('')} aria-label="Limpiar búsqueda"><X size={14} /></button>}
+          </div>
         </div>
         <PrescriptionTable prescriptions={filtered} role="PHARMACY" busy={busy} onPdf={onPdf} onAttend={onAttend} />
       </section>
@@ -2209,14 +2291,15 @@ function UsersAndRolesPage({ users, roles, canManageUsers, canManageRoles, onAdd
   );
 }
 
-function Modal({ title, subtitle, onClose, children, className = '' }) {
+function Modal({ title, subtitle, onClose, children, className = '', closeOnBackdrop = false, error = '' }) {
   return (
-    <div className={`modal-backdrop ${className}`} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className={`modal-backdrop ${className}`} onMouseDown={(event) => { if (closeOnBackdrop && event.target === event.currentTarget) onClose(); }}>
       <section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <div className="modal-heading">
           <div><h2 id="modal-title">{title}</h2><p>{subtitle}</p></div>
           <button className="icon-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
         </div>
+        {error && <div className="form-error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
         {children}
       </section>
     </div>
