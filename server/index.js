@@ -399,71 +399,79 @@ app.post('/api/medicines/import', authenticate, requirePermission('inventory:imp
     return res.status(400).json({ error: 'El archivo debe incluir hasta 5.000 filas de medicamentos.' });
   }
   const records = req.body.medicines;
-  const result = await prisma.$transaction(async (tx) => {
-    let created = 0;
-    let updated = 0;
-    let skipped = 0;
-    for (const row of records) {
-      const descripcion = String(row.descripcion || '').trim();
-      if (!descripcion) {
-        skipped += 1;
-        continue;
-      }
-      const formaFarmaceutica = String(row.forma_farmaceutica || '').trim();
-      const concentracion = String(row.concentracion || '').trim();
-      const lote = String(row.lote || '').trim();
-      const presentacion = String(row.presentacion || '').trim();
-      const stockMinimo = Math.max(0, Math.round(Number(row.stock_minimo || 0)));
-      const pharmacyStock = Math.max(0, Math.round(Number(row.pharmacyStock ?? row.stock_farmacia ?? 0)));
-      const warehouseStock = Math.max(0, Math.round(Number(row.warehouseStock ?? row.stock_bodega ?? 0)));
-      const fechaCaducidad = row.fecha_caducidad ? new Date(row.fecha_caducidad) : null;
+  if (records.length === 0) {
+    return res.status(400).json({ error: 'No se encontraron filas de medicamentos para importar.' });
+  }
 
-      if (![stockMinimo, pharmacyStock, warehouseStock].every(Number.isFinite)
-        || (fechaCaducidad && Number.isNaN(fechaCaducidad.getTime()))) {
-        throw new Error(`Datos inválidos para ${descripcion}.`);
-      }
-
-      const existing = await tx.medicine.findFirst({
-        where: {
-          descripcion,
-          formaFarmaceutica,
-          concentracion,
-          lote,
-          facilityId: req.user.facilityId,
-        },
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const existingList = await tx.medicine.findMany({
+        where: { facilityId: req.user.facilityId },
       });
+      const makeKey = (d, f, c, l) => `${d.toLowerCase()}|${f.toLowerCase()}|${c.toLowerCase()}|${l.toLowerCase()}`;
+      const existingMap = new Map(
+        existingList.map((m) => [makeKey(m.descripcion, m.formaFarmaceutica, m.concentracion, m.lote), m]),
+      );
 
-      if (existing) {
-        const deltaPharmacy = pharmacyStock - existing.pharmacyStock;
-        await tx.medicine.update({
-          where: { id: existing.id },
-          data: {
-            presentacion: presentacion || existing.presentacion,
-            stockMinimo,
-            pharmacyStock,
-            warehouseStock,
-            fechaCaducidad: fechaCaducidad || existing.fechaCaducidad,
-          },
-        });
-        if (deltaPharmacy > 0) {
-          await tx.stockBatch.create({
+      let created = 0;
+      let updated = 0;
+      let skipped = 0;
+      const toCreate = [];
+
+      for (const row of records) {
+        const descripcion = String(row.descripcion || '').trim();
+        if (!descripcion) {
+          skipped += 1;
+          continue;
+        }
+        const formaFarmaceutica = String(row.forma_farmaceutica || '').trim();
+        const concentracion = String(row.concentracion || '').trim();
+        const lote = String(row.lote || '').trim();
+        const presentacion = String(row.presentacion || '').trim();
+        const stockMinimo = Math.max(0, Math.round(Number(row.stock_minimo || 0)));
+        const pharmacyStock = Math.max(0, Math.round(Number(row.pharmacyStock ?? row.stock_farmacia ?? 0)));
+        const warehouseStock = Math.max(0, Math.round(Number(row.warehouseStock ?? row.stock_bodega ?? 0)));
+        const fechaCaducidad = row.fecha_caducidad ? new Date(row.fecha_caducidad) : null;
+
+        if (![stockMinimo, pharmacyStock, warehouseStock].every(Number.isFinite)
+          || (fechaCaducidad && Number.isNaN(fechaCaducidad.getTime()))) {
+          throw new Error(`Datos inválidos para ${descripcion}.`);
+        }
+
+        const key = makeKey(descripcion, formaFarmaceutica, concentracion, lote);
+        const existing = existingMap.get(key);
+
+        if (existing) {
+          const deltaPharmacy = pharmacyStock - existing.pharmacyStock;
+          const updatedMed = await tx.medicine.update({
+            where: { id: existing.id },
             data: {
-              medicineId: existing.id,
-              facilityId: req.user.facilityId,
-              lotNumber: lote || existing.lote || `IMP-${Date.now()}`,
-              receivedAt: new Date(),
-              expiryDate: fechaCaducidad || existing.fechaCaducidad,
-              initialQuantity: deltaPharmacy,
-              remainingQuantity: deltaPharmacy,
-              source: 'IMPORT',
-              notes: 'Incremento por carga masiva Excel',
+              presentacion: presentacion || existing.presentacion,
+              stockMinimo,
+              pharmacyStock,
+              warehouseStock,
+              fechaCaducidad: fechaCaducidad || existing.fechaCaducidad,
             },
           });
-        }
-        updated += 1;
-      } else {
-        const createdMed = await tx.medicine.create({
-          data: {
+          existingMap.set(key, updatedMed);
+          if (deltaPharmacy > 0) {
+            await tx.stockBatch.create({
+              data: {
+                medicineId: existing.id,
+                facilityId: req.user.facilityId,
+                lotNumber: lote || existing.lote || `IMP-${Date.now()}`,
+                receivedAt: new Date(),
+                expiryDate: fechaCaducidad || existing.fechaCaducidad,
+                initialQuantity: deltaPharmacy,
+                remainingQuantity: deltaPharmacy,
+                source: 'IMPORT',
+                notes: 'Incremento por carga masiva Excel',
+              },
+            });
+          }
+          updated += 1;
+        } else {
+          toCreate.push({
             descripcion,
             formaFarmaceutica,
             concentracion,
@@ -474,31 +482,45 @@ app.post('/api/medicines/import', authenticate, requirePermission('inventory:imp
             pharmacyStock,
             warehouseStock,
             facilityId: req.user.facilityId,
-          },
-        });
-        if (pharmacyStock > 0) {
-          await tx.stockBatch.create({
-            data: {
-              medicineId: createdMed.id,
-              facilityId: req.user.facilityId,
-              lotNumber: lote || `IMP-${createdMed.id}`,
-              receivedAt: new Date(),
-              expiryDate: fechaCaducidad,
-              initialQuantity: pharmacyStock,
-              remainingQuantity: pharmacyStock,
-              source: 'IMPORT',
-              notes: 'Ingreso inicial por carga masiva Excel',
-            },
           });
+          existingMap.set(key, { descripcion, formaFarmaceutica, concentracion, lote, pharmacyStock, warehouseStock, stockMinimo, presentacion, fechaCaducidad });
         }
-        created += 1;
       }
-    }
-    const imported = created + updated;
-    await audit(tx, req.user.id, 'IMPORTACIÓN DE CATÁLOGO', `${imported} medicamentos procesados (${created} nuevos, ${updated} actualizados)`);
-    return { imported, created, updated, skipped };
-  });
-  res.json(result);
+
+      if (toCreate.length > 0) {
+        const now = new Date();
+        for (const medData of toCreate) {
+          const createdMed = await tx.medicine.create({ data: medData });
+          if (medData.pharmacyStock > 0) {
+            await tx.stockBatch.create({
+              data: {
+                medicineId: createdMed.id,
+                facilityId: req.user.facilityId,
+                lotNumber: medData.lote || `IMP-${createdMed.id}`,
+                receivedAt: now,
+                expiryDate: medData.fechaCaducidad,
+                initialQuantity: medData.pharmacyStock,
+                remainingQuantity: medData.pharmacyStock,
+                source: 'IMPORT',
+                notes: 'Ingreso inicial por carga masiva Excel',
+              },
+            });
+          }
+          created += 1;
+        }
+      }
+
+      const imported = created + updated;
+      if (imported === 0) {
+        throw new Error('No se encontraron medicamentos válidos para importar.');
+      }
+      await audit(tx, req.user.id, 'IMPORTACIÓN DE CATÁLOGO', `${imported} medicamentos procesados (${created} nuevos, ${updated} actualizados)`);
+      return { imported, created, updated, skipped };
+    }, { maxWait: 20000, timeout: 60000 });
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: error.message || 'No se pudo importar el archivo de medicamentos.' });
+  }
 });
 
 // ==================== MOVIMIENTOS (FIFO) ====================

@@ -10,10 +10,12 @@ function normalizeHeader(value) {
 function cellToPrimitive(cellValue) {
   if (cellValue == null) return '';
   if (typeof cellValue === 'object') {
+    if (cellValue.error !== undefined) return '';
     if (cellValue.result !== undefined) return cellValue.result;
     if (cellValue.text !== undefined) return cellValue.text;
     if (Array.isArray(cellValue.richText)) return cellValue.richText.map((r) => r.text).join('');
     if (cellValue instanceof Date) return cellValue.toISOString().slice(0, 10);
+    if (cellValue.formula !== undefined) return '';
   }
   return cellValue;
 }
@@ -58,7 +60,7 @@ export function suggestColumnMapping(headers) {
   };
 
   return {
-    descripcion: findCol([/^DESCRIPCION/, /MEDICAMENTO/, /NOMBRE/, /PRODUCTO/]),
+    descripcion: findCol([/^DESCRIPCION/, /MEDICAMENTO/, /\bDCI\b/, /INSUMO/, /NOMBRE/, /PRODUCTO/]),
     forma_farmaceutica: findCol([/FORMA FARMACEUTICA/, /^FORMA$/]),
     concentracion: findCol([/CONCENTRACION/, /DOSIS/]),
     presentacion: findCol([/PRESENTACION/]),
@@ -68,6 +70,7 @@ export function suggestColumnMapping(headers) {
     pharmacyStock: findCol([
       /SALDO FINAL FARMACIA/, /SALDO FARMACIA/, /CONTEO DE FARMACIA/,
       /SALDO FIN DE MES/, /STOCK FARMACIA/, /PHARMACYSTOCK/, /^FARMACIA$/,
+      /^CANTIDAD$/, /^EXISTENCIA/, /^STOCK$/,
     ], [/BODEGA/]),
     warehouseStock: findCol([
       /SALDO BODEGA/, /CONTEO DE BODEGA/, /STOCK BODEGA/, /WAREHOUSESTOCK/, /^BODEGA$/,
@@ -99,7 +102,7 @@ export async function loadSpreadsheetFile(file) {
     sheetNames.push(ws.name);
     const matrix = [];
     ws.eachRow({ includeEmpty: false }, (row) => {
-      const maxCol = Math.min(row.cellCount || row.values.length, 80);
+      const maxCol = Math.min(Math.max(ws.columnCount || 0, row.cellCount || 0, row.values.length || 0), 300);
       const arr = [];
       for (let c = 1; c <= maxCol; c += 1) {
         arr.push(cellToPrimitive(row.getCell(c).value));
@@ -175,6 +178,13 @@ export function extractSheetPreview(matrix, customMapping = null) {
     if (previewRows.length < 10) previewRows.push(record);
   }
 
+  let validationError = '';
+  if (!mapping.descripcion) {
+    validationError = 'No se detectó una columna de Descripción o Medicamento en esta hoja.';
+  } else if (!validRecords.length) {
+    validationError = 'No se encontraron medicamentos válidos para importar en esta hoja.';
+  }
+
   return {
     headerRowIndex,
     headers,
@@ -182,5 +192,6 @@ export function extractSheetPreview(matrix, customMapping = null) {
     previewRows,
     validRecords,
     skippedCount,
+    validationError,
   };
 }

@@ -163,8 +163,14 @@ try {
   const nov = wb.addWorksheet('NOVIEMBRE');
   nov.addRow(['MINISTERIO DE SALUD PÚBLICA']);
   nov.addRow(['KARDEX MENSUAL']);
-  nov.addRow(['DESCRIPCION', 'FORMA FARMACEUTICA', 'CONCENTRACION', 'PRESENTACION', 'SALDO FARMACIA', 'SALDO BODEGA']);
-  nov.addRow(['Paracetamol QA FIFO', 'Tableta', '500 mg', 'Caja x 100 tabletas', 0, 20]);
+  const headerRow = ['DESCRIPCION', 'FORMA FARMACEUTICA', 'CONCENTRACION', 'PRESENTACION'];
+  headerRow[99] = 'SALDO FARMACIA';
+  headerRow[100] = 'SALDO BODEGA';
+  nov.addRow(headerRow);
+  const dataRow = ['Paracetamol QA FIFO', 'Tableta', '500 mg', 'Caja x 100 tabletas'];
+  dataRow[99] = 0;
+  dataRow[100] = 20;
+  nov.addRow(dataRow);
   const buf = await wb.xlsx.writeBuffer();
 
   const wbRead = new ExcelJS.Workbook();
@@ -172,11 +178,16 @@ try {
   const novSheet = wbRead.getWorksheet('NOVIEMBRE');
   const matrix = [];
   novSheet.eachRow((row) => {
-    matrix.push(row.values.slice(1));
+    const arr = [];
+    for (let c = 1; c <= 105; c += 1) {
+      arr.push(row.getCell(c).value ?? '');
+    }
+    matrix.push(arr);
   });
   const parsed = extractSheetPreview(matrix);
   assert.equal(parsed.validRecords.length, 1);
   assert.equal(parsed.validRecords[0].descripcion, 'Paracetamol QA FIFO');
+  assert.equal(parsed.validRecords[0].warehouseStock, 20);
 
   const importRes = await request('/medicines/import', jefeSession.token, {
     method: 'POST',

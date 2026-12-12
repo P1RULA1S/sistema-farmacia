@@ -32,6 +32,7 @@ const SCHEDULE_OPTIONS = ['Mañana', 'Medio día', 'Tarde', 'Noche'];
 const dateOnly = (value) => (value ? new Date(value).toLocaleDateString('es-EC', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Sin fecha');
 const dateTimeShort = (value) => (value ? new Date(value).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' }) : '—');
 const number = (value) => new Intl.NumberFormat('es-EC').format(value || 0);
+const normalizeSearch = (text) => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const localDateInput = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -89,6 +90,111 @@ function HealthSystemLogo({ className = '' }) {
   return (
     <div className={`health-system-logo ${className}`} role="img" aria-label="Logo institucional">
       <span className="health-system-mark"><HeartPulse size={34} strokeWidth={2.3} /></span>
+    </div>
+  );
+}
+
+function MedicineCombobox({
+  medicines,
+  value,
+  onChange,
+  label = 'Medicamento',
+  placeholder = 'Escribe para buscar medicamento…',
+  showWarehouse = false,
+  required = true,
+}) {
+  const selected = useMemo(
+    () => medicines.find((m) => String(m.id) === String(value)) || null,
+    [medicines, value],
+  );
+  const formatMed = (m) => (m ? [m.descripcion, m.forma_farmaceutica, m.concentracion].filter(Boolean).join(' · ') : '');
+
+  const [open, setOpen] = useState(false);
+  const [isFiltering, setIsFiltering] = useState(false);
+  const [inputText, setInputText] = useState(() => formatMed(selected));
+
+  useEffect(() => {
+    if (!open) {
+      setInputText(formatMed(selected));
+    }
+  }, [selected, open]);
+
+  const filtered = useMemo(() => {
+    const term = isFiltering ? normalizeSearch(inputText.trim()) : '';
+    if (!term) return medicines.slice(0, 40);
+    const starts = [];
+    const contains = [];
+    for (const m of medicines) {
+      const desc = normalizeSearch(m.descripcion);
+      const haystack = normalizeSearch(`${m.descripcion} ${m.forma_farmaceutica} ${m.concentracion} ${m.lote}`);
+      if (desc.startsWith(term)) starts.push(m);
+      else if (haystack.includes(term)) contains.push(m);
+      if (starts.length + contains.length >= 40) break;
+    }
+    return [...starts, ...contains].slice(0, 40);
+  }, [medicines, inputText, isFiltering]);
+
+  const stockLabel = (m) => {
+    if (showWarehouse) return `Farm: ${number(m.pharmacyStock)} / Bod: ${number(m.warehouseStock)}`;
+    if (m.pharmacyStock !== undefined) return `Saldo: ${number(m.pharmacyStock)}`;
+    return m.inStock === false ? 'Sin stock' : 'Disponible';
+  };
+
+  return (
+    <div className="cie-picker-wrap">
+      <label>{label}
+        <input
+          required={required}
+          value={inputText}
+          placeholder={placeholder}
+          autoComplete="off"
+          onFocus={(e) => {
+            setOpen(true);
+            setIsFiltering(false);
+            e.target.select();
+          }}
+          onBlur={() => {
+            setOpen(false);
+            setIsFiltering(false);
+            setInputText(formatMed(selected));
+          }}
+          onChange={(e) => {
+            const val = e.target.value;
+            setInputText(val);
+            setIsFiltering(true);
+            setOpen(true);
+            if (!val.trim()) onChange('');
+          }}
+        />
+      </label>
+      {open && (
+        <div className="cie-dropdown" role="listbox">
+          {filtered.length > 0 ? filtered.map((m) => (
+            <button
+              type="button"
+              key={m.id}
+              className="cie-option med-option"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onChange(String(m.id));
+                setInputText(formatMed(m));
+                setIsFiltering(false);
+                setOpen(false);
+              }}
+            >
+              <span className="med-option-main">
+                <b>{m.descripcion}</b>
+                <small>{[m.forma_farmaceutica, m.concentracion].filter(Boolean).join(' · ') || 'Sin detalle'}</small>
+              </span>
+              <span className={`med-option-stock ${m.inStock === false || m.pharmacyStock === 0 ? 'out' : ''}`}>
+                {stockLabel(m)}
+              </span>
+            </button>
+          )) : (
+            <div className="med-empty">No se encontraron medicamentos con ese criterio</div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -396,6 +502,10 @@ function App() {
 
   const createMovement = async (event) => {
     event.preventDefault();
+    if (!Number(movementForm.medicineId)) {
+      setError('Selecciona un medicamento válido de la lista.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -495,6 +605,10 @@ function App() {
 
   const createPrescription = async (event) => {
     event.preventDefault();
+    if (prescriptionForm.items.some((it) => !Number(it.medicineId))) {
+      setError('Selecciona un medicamento válido de la lista en cada ítem.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -1038,15 +1152,14 @@ function App() {
                 {userHasAnyPerm(user, ['warehouse:issue']) && <option value="WAREHOUSE_ISSUE">Egreso desde bodega</option>}
               </select>
             </label>
-            <label>Medicamento
-              <select required value={movementForm.medicineId} onChange={(event) => setMovementForm({ ...movementForm, medicineId: event.target.value })}>
-                {medicines.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.descripcion} · {item.concentracion} (Farmacia: {number(item.pharmacyStock)} / Bodega: {number(item.warehouseStock)})
-                  </option>
-                ))}
-              </select>
-            </label>
+            <MedicineCombobox
+              medicines={medicines}
+              value={movementForm.medicineId}
+              onChange={(id) => setMovementForm({ ...movementForm, medicineId: id })}
+              label="Medicamento"
+              placeholder="Escribe para buscar medicamento…"
+              showWarehouse
+            />
             <div className="form-row">
               <label>Cantidad<input required type="number" min="1" step="1" value={movementForm.quantity} onChange={(event) => setMovementForm({ ...movementForm, quantity: event.target.value })} /></label>
               <label>Número de lote<input required value={movementForm.lotNumber} onChange={(event) => setMovementForm({ ...movementForm, lotNumber: event.target.value })} placeholder="Ej. LOT-2026-01" /></label>
@@ -1114,11 +1227,13 @@ function App() {
                 </div>
               );
             })()}
-            <label>Medicamento
-              <select required value={movementForm.medicineId} onChange={(event) => setMovementForm({ ...movementForm, medicineId: event.target.value, quantity: String(medicines.find((item) => item.id === Number(event.target.value))?.pharmacyStock || 0) })}>
-                {medicines.map((item) => <option key={item.id} value={item.id}>{item.descripcion} · {item.concentracion}</option>)}
-              </select>
-            </label>
+            <MedicineCombobox
+              medicines={medicines}
+              value={movementForm.medicineId}
+              onChange={(id) => setMovementForm({ ...movementForm, medicineId: id, quantity: String(medicines.find((item) => item.id === Number(id))?.pharmacyStock || 0) })}
+              label="Medicamento"
+              placeholder="Escribe para buscar medicamento…"
+            />
             <label>Stock físico contado<input required type="number" min="0" step="1" value={movementForm.quantity} onChange={(event) => setMovementForm({ ...movementForm, quantity: event.target.value })} /></label>
             <label>Observación obligatoria<textarea required minLength="3" rows="2" value={movementForm.notes} onChange={(event) => setMovementForm({ ...movementForm, notes: event.target.value })} placeholder="Explica el motivo del ajuste o del conteo" /></label>
             <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setModal('')}>Cancelar</button><button type="submit" className="primary-button" disabled={busy}>{busy ? 'Guardando…' : 'Guardar conteo'}<Check size={16} /></button></div>
@@ -1279,6 +1394,7 @@ function App() {
                     required
                     value={prescriptionForm.cie10}
                     onFocus={() => setCieOpen(true)}
+                    onBlur={() => setCieOpen(false)}
                     onChange={(event) => {
                       const val = event.target.value;
                       setPrescriptionForm({ ...prescriptionForm, cie10: val });
@@ -1334,16 +1450,13 @@ function App() {
                     <button type="button" className="remove-item" onClick={() => setPrescriptionForm({ ...prescriptionForm, items: prescriptionForm.items.filter((_, itemIndex) => itemIndex !== index) })}>Quitar</button>
                   )}
                 </div>
-                <label>Medicamento (DCI)
-                  <select required value={item.medicineId} onChange={(event) => updatePrescriptionItem(index, 'medicineId', event.target.value)}>
-                    {medicines.map((medicine) => (
-                      <option key={medicine.id} value={medicine.id}>
-                        {medicine.descripcion} · {medicine.forma_farmaceutica} · {medicine.concentracion}
-                        {medicine.pharmacyStock !== undefined ? ` · saldo ${medicine.pharmacyStock}` : (medicine.inStock === false ? ' · sin stock' : ' · disponible')}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <MedicineCombobox
+                  medicines={medicines}
+                  value={item.medicineId}
+                  onChange={(id) => updatePrescriptionItem(index, 'medicineId', id)}
+                  label="Medicamento (DCI)"
+                  placeholder="Escribe nombre o concentración (ej. paracetamol, 500 mg…)"
+                />
                 <div className="form-row">
                   <label>Dosis<input required value={item.dose} onChange={(event) => updatePrescriptionItem(index, 'dose', event.target.value)} placeholder="Ej. 1 tableta" /></label>
                   <label>Frecuencia (Cada ___ horas)<input required value={item.frequencyHours} onChange={(event) => updatePrescriptionItem(index, 'frequencyHours', event.target.value)} placeholder="Ej. 8" /></label>
@@ -1493,7 +1606,7 @@ function App() {
 
       {/* MODAL IMPORTACIÓN EXCEL / KARDEX */}
       {modal === 'import' && importState && (
-        <Modal className="wide-modal" title={`Importar catálogo Excel · ${importState.fileName}`} subtitle="Selecciona la hoja y verifica el mapeo de columnas antes de cargar." onClose={() => { setModal(''); setImportState(null); }}>
+        <Modal className="wide-modal" title={`Importar catálogo Excel · ${importState.fileName}`} subtitle="El sistema detecta automáticamente las columnas de tu archivo Excel." onClose={() => { setModal(''); setImportState(null); }}>
           <div className="modal-form">
             <div className="form-row">
               <label>Hoja del libro
@@ -1507,25 +1620,9 @@ function App() {
               </div>
             </div>
 
-            <div className="mapping-grid">
-              {[
-                ['descripcion', 'Descripción *'],
-                ['forma_farmaceutica', 'Forma farmacéutica'],
-                ['concentracion', 'Concentración'],
-                ['presentacion', 'Presentación'],
-                ['pharmacyStock', 'Saldo Farmacia'],
-                ['warehouseStock', 'Saldo Bodega'],
-                ['lote', 'Lote'],
-                ['fecha_caducidad', 'Caducidad'],
-              ].map(([field, label]) => (
-                <label key={field}>{label}
-                  <select value={importState.mapping[field] || ''} onChange={(e) => changeImportMapping(field, e.target.value)}>
-                    <option value="">— No mapear —</option>
-                    {importState.headers.map((h) => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </label>
-              ))}
-            </div>
+            {(error || importState.validationError) && (
+              <div className="form-error" role="alert">{error || importState.validationError}</div>
+            )}
 
             <div className="table-scroll">
               <table>
